@@ -24,6 +24,8 @@ const CLIENT_TIMEOUT = 5000;
 const debug = false;
 const opensshPath = 'ssh';
 let opensshVer;
+let dssSupported = true;
+let requiredRsaSizeSupported = false;
 
 // TODO: figure out why this test is failing on Windows
 if (process.platform === 'win32') {
@@ -62,6 +64,18 @@ for (const file of readdirSync(FIXTURES_DIR, { withFileTypes: true })) {
 
   opensshVer = m[1];
   console.log(`Testing with OpenSSH version: ${opensshVer}`);
+
+  const keyQuery = spawnSync(opensshPath, ['-Q', 'key'], SPAWN_OPTS);
+  if (keyQuery.status === 0) {
+    dssSupported = keyQuery.stdout.toString().split(/\r?\n/)
+                     .includes('ssh-dss');
+  }
+  const rsaSizeCheck = spawnSync(
+    opensshPath,
+    ['-o', 'RequiredRSASize=1024', '-V'],
+    SPAWN_OPTS
+  );
+  requiredRsaSizeSupported = (rsaSizeCheck.status === 0);
 }
 
 
@@ -71,8 +85,9 @@ for (const file of readdirSync(FIXTURES_DIR, { withFileTypes: true })) {
     clientKey: fixtureKey('id_rsa') },
   { desc: 'RSA user key (new OpenSSH)',
     clientKey: fixtureKey('openssh_new_rsa') },
-  { desc: 'DSA user key',
-    clientKey: fixtureKey('id_dsa') },
+  ...(dssSupported
+      ? [{ desc: 'DSA user key', clientKey: fixtureKey('id_dsa') }]
+      : []),
   { desc: 'ECDSA user key',
     clientKey: fixtureKey('id_ecdsa') },
 ].forEach((test) => {
@@ -143,8 +158,9 @@ for (const file of readdirSync(FIXTURES_DIR, { withFileTypes: true })) {
     hostKey: fixture('id_rsa') },
   { desc: 'RSA host key (new OpenSSH)',
     hostKey: fixture('openssh_new_rsa') },
-  { desc: 'DSA host key',
-    hostKey: fixture('ssh_host_dsa_key') },
+  ...(dssSupported
+      ? [{ desc: 'DSA host key', hostKey: fixture('ssh_host_dsa_key') }]
+      : []),
   { desc: 'ECDSA host key',
     hostKey: fixture('ssh_host_ecdsa_key') },
   { desc: 'PPK',
@@ -435,13 +451,15 @@ function setup(title, configs) {
       if (clientCfg.privateKeyPath)
         args.push('-o', `IdentityFile=${clientCfg.privateKeyPath}`);
 
-      if (!/^[0-6]\./.test(opensshVer)) {
+      if (!/^[0-6]\./.test(opensshVer) && dssSupported) {
         // OpenSSH 7.0+ disables DSS/DSA host (and user) key support by
-        // default, so we explicitly enable it here
+        // default, so we explicitly enable it here when supported
         args.push('-o', 'HostKeyAlgorithms=+ssh-dss');
         args.push('-o', 'PubkeyAcceptedKeyTypes=+ssh-dss');
         args.push('-o', 'PubkeyAcceptedAlgorithms=+ssh-dss');
       }
+      if (requiredRsaSizeSupported)
+        args.push('-o', 'RequiredRSASize=1024');
 
       args.push('-p', server.address().port.toString(),
                 '-l', clientCfg.username,

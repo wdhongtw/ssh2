@@ -900,6 +900,8 @@ You can find more examples in the `examples` directory of this repository.
               key: ...,
               // `passphrase` only required for encrypted keys
               passphrase: ...,
+              // Optional OpenSSH certificate (string, Buffer, or parsed key)
+              certificate: ...,
             }
             ```
 
@@ -913,6 +915,8 @@ You can find more examples in the `examples` directory of this repository.
               key: ...,
               // `passphrase` only required for encrypted keys
               passphrase: ...,
+              // Optional OpenSSH host certificate (string, Buffer, or parsed key)
+              certificate: ...,
             }
             ```
 
@@ -938,6 +942,8 @@ You can find more examples in the `examples` directory of this repository.
               },
             }
             ```
+
+    * **certificate** - _mixed_ - _Buffer_, _string_, or parsed key containing an OpenSSH certificate (`*-cert-v01@openssh.com`) to pair with `privateKey` for certificate-based `publickey` or `hostbased` authentication. **Default:** (none)
 
     * **debug** - _function_ - Set this to a function that receives a single string argument to get detailed (local) debug information. **Default:** (none)
 
@@ -1094,7 +1100,7 @@ You can find more examples in the `examples` directory of this repository.
 
     * **highWaterMark** - _integer_ - This is the `highWaterMark` to use for the parser stream. **Default:** `32 * 1024`
 
-    * **hostKeys** - _array_ - An array of either Buffers/strings that contain host private keys or objects in the format of `{ key: <Buffer/string>, passphrase: <string> }` for encrypted private keys. (**Required**) **Default:** (none)
+    * **hostKeys** - _array_ - An array of either Buffers/strings/parsed keys that contain host private keys or objects in the format of `{ key: <Buffer/string>, passphrase: <string>, certificate: <Buffer/string> }` for encrypted private keys and/or OpenSSH host certificates. (**Required**) **Default:** (none)
 
     * **ident** - _string_ - A custom server software name/version identifier. **Default:** `'ssh2js' + moduleVersion + 'srv'`
 
@@ -1431,25 +1437,37 @@ XCASE          | Enable input and output of uppercase characters by preceding th
 
 * **generateKeyPairSync**(< _string_ >keyType[, < _object_ >options]) - _object_ - Generates an SSH key pair of the given type. This is a synchronous version of `generateKeyPair()`.
 
-* **parseKey**(< _mixed_ >keyData[, < _string_ >passphrase]) - _mixed_ - Parses a private/public key in OpenSSH, RFC4716, or PPK format. For encrypted private keys, the key will be decrypted with the given `passphrase`. `keyData` can be a _Buffer_ or _string_ value containing the key contents. The returned value will be an array of objects (currently in the case of modern OpenSSH keys) or an object with these properties and methods:
+* **attachCertificate**(< _mixed_ >privateKey, < _mixed_ >certificate) - _mixed_ - Binds a parsed or parseable OpenSSH certificate (`*-cert-v01@openssh.com`) to a matching private key, returning a derived key object whose `getPublicSSH()` and `type` reflect the certificate while `sign()` signs with the underlying private key. Returns an _Error_ if the inputs are invalid or their public keys do not match.
+
+* **CERT_SERVER_HOST_KEY** - _array_ - Array of supported OpenSSH host certificate algorithm names (`*-cert-v01@openssh.com`), useful with `algorithms.serverHostKey` (e.g. `{ prepend: utils.CERT_SERVER_HOST_KEY }`) when verifying `@cert-authority` host certificates in `hostVerifier`.
+
+* **CERT_TYPES** - _object_ - OpenSSH certificate type constants (`{ USER: 1, HOST: 2 }`).
+
+* **parseKey**(< _mixed_ >keyData[, < _string_ >passphrase]) - _mixed_ - Parses a private/public key or OpenSSH certificate in OpenSSH (including `*-cert-v01@openssh.com` and FIDO/U2F `sk-*@openssh.com`), RFC4716, or PPK format. For encrypted private keys, the key will be decrypted with the given `passphrase`. `keyData` can be a _Buffer_ or _string_ value containing the key contents. The returned value will be an array of objects (currently in the case of modern OpenSSH keys) or an object with these properties and methods:
 
     * **comment** - _string_ - The comment for the key
 
     * **equals**(< _mixed_ >otherKey) - _boolean_ - This returns `true` if `otherKey` (a parsed or parseable key) is the same as this key. This method does not compare the keys' comments
 
+    * **getCertificateInfo**() - _object_ - For OpenSSH certificates (`isCertificate() === true`), returns `{ nonce, serial, certType, keyId, validPrincipals, validAfter, validBefore, criticalOptions, extensions, signatureKey }` (with `serial`, `validAfter`, and `validBefore` as `BigInt`s); otherwise returns `null`
+
     * **getPrivatePEM**() - _string_ - This returns the PEM version of a private key
 
     * **getPublicPEM**() - _string_ - This returns the PEM version of a public key (for either public key or derived from a private key)
 
-    * **getPublicSSH**() - _string_ - This returns the SSH version of a public key (for either public key or derived from a private key)
+    * **getPublicSSH**() - _Buffer_ - This returns the SSH wire version of a public key or certificate
+
+    * **isCertificate**() - _boolean_ - This returns `true` if the parsed key is an OpenSSH certificate (`*-cert-v01@openssh.com`)
 
     * **isPrivateKey**() - _boolean_ - This returns `true` if the key is a private key or not
 
     * **sign**(< _mixed_ >data) - _mixed_ - This signs the given `data` using this key and returns a _Buffer_ containing the signature on success. On failure, an _Error_ will be returned. `data` can be anything accepted by node's [`sign.update()`](https://nodejs.org/docs/latest/api/crypto.html#crypto_sign_update_data_inputencoding).
 
-    * **type** - _string_ - The full key type (e.g. `'ssh-rsa'`)
+    * **type** - _string_ - The full key type (e.g. `'ssh-rsa'`, `'ssh-ed25519-cert-v01@openssh.com'`, `'sk-ecdsa-sha2-nistp256@openssh.com'`)
 
-    * **verify**(< _mixed_ >data, < _Buffer_ >signature) - _mixed_ - This verifies a `signature` of the given `data` using this key and returns `true` if the signature could be verified. On failure, either `false` will be returned or an _Error_ will be returned upon a more critical failure. `data` can be anything accepted by node's [`verify.update()`](https://nodejs.org/docs/latest/api/crypto.html#crypto_verify_update_data_inputencoding).
+    * **verify**(< _mixed_ >data, < _Buffer_ >signature[, < _string_ >hashAlgo]) - _mixed_ - This verifies a `signature` of the given `data` using this key and returns `true` if the signature could be verified. On failure, either `false` will be returned or an _Error_ will be returned upon a more critical failure. `data` can be anything accepted by node's [`verify.update()`](https://nodejs.org/docs/latest/api/crypto.html#crypto_verify_update_data_inputencoding).
+
+    * **verifyCertificate**([< _mixed_ >trustedCAKey]) - _boolean_ - Verifies the OpenSSH certificate's CA signature. When `trustedCAKey` (a _Buffer_, _string_, or parsed key) is supplied, also verifies that the certificate's `signatureKey` matches `trustedCAKey`.
 
 * **sftp.OPEN_MODE** - [`OPEN_MODE`](https://github.com/mscdex/ssh2/blob/master/SFTP.md#useful-standalone-data-structures)
 
